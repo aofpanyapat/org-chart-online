@@ -253,9 +253,10 @@ function subscribeRealtime(){
       if(updatedAt && updatedAt===lastAppliedUpdatedAt)return;
       lastAppliedUpdatedAt=updatedAt;
       applyingRemoteState=true;
-      try{applySharedState(row.state);}finally{applyingRemoteState=false;}
+      let changedNow=false;
+      try{changedNow=applySharedState(row.state);}finally{applyingRemoteState=false;}
       updateCloudStatus(`Firebase: ${chartKey} (Realtime)`,'ok');
-      showToast('รับการอัปเดตใหม่จาก Firebase แล้ว');
+      if(changedNow)showToast('รับการอัปเดตใหม่จาก Firebase แล้ว');
     },error=>{
       console.error(error);
       updateCloudStatus('เชื่อม Firebase ไม่สำเร็จ','error');
@@ -290,6 +291,32 @@ function saveCloudConfig(){
 // merge ข้อมูลพนักงาน+ตำแหน่ง "รายคน" ระหว่างของเครื่องนี้ (local) กับของ Firebase (remote)
 // แทนที่จะทับกันทั้งก้อน ใครแก้คนไหนล่าสุด (recordMeta[id]) คนนั้นชนะเฉพาะ "คนนั้น" เท่านั้น
 // คืนค่า {employees, positions, meta, deleted, changed} - changed=true หมายถึงผลลัพธ์ต่างจาก remote เดิม ต้อง sync กลับ
+// ---- ตัวช่วยกันการเซฟวนไปมา (sync loop) ----
+// เทียบข้อมูลแบบเรียงคีย์ และตัดฟิลด์ที่ไม่ได้เก็บใน Firebase ออก (รูปของพนักงานต้นฉบับ)
+// เดิมเทียบด้วย JSON.stringify ตรง ๆ ทำให้ "ต่างกัน" ทุกครั้ง -> เซฟกลับ -> อีกเครื่องรับ -> เซฟกลับ วนไม่จบ
+function stableStringify(v){
+  if(Array.isArray(v))return '['+v.map(stableStringify).join(',')+']';
+  if(v&&typeof v==='object')return '{'+Object.keys(v).filter(k=>v[k]!==undefined).sort().map(k=>JSON.stringify(k)+':'+stableStringify(v[k])).join(',')+'}';
+  return JSON.stringify(v===undefined?null:v);
+}
+const ORIGINAL_IDS=new Set(ORIGINAL.map(o=>Number(o.id)));
+function comparableEmployee(e){
+  if(!e)return null;
+  const c={...e};
+  if(ORIGINAL_IDS.has(Number(c.id)))delete c.image;
+  return stableStringify(c);
+}
+// ลายเซ็นของข้อมูลที่ใช้ร่วมกัน ใช้ตัดสินว่าต้องวาดหน้าจอใหม่หรือไม่
+function sharedSignature(){
+  return stableStringify({
+    employees:employees.map(e=>comparableEmployee(e)),
+    // Org Chart หลักเป็นโหมดดูอย่างเดียว ตำแหน่งการ์ดคำนวณใหม่ทุกครั้งตามโหมดของแต่ละเครื่อง จึงไม่นับ
+    positions:ORG_READ_ONLY?null:positions,
+    floorMap:{floorZoneOverrides,customZones,removedZoneIds,zoneAssignments},
+    teamPlans
+  });
+}
+let lastEchoSaveAt=0, masterRefreshPushed=false;
 function mergeEmployeeState(remote){
   const localMap={}; employees.forEach(e=>localMap[e.id]=e);
   const remoteMap={}; (remote?.employees||[]).forEach(e=>remoteMap[e.id]=e);
@@ -320,18 +347,19 @@ function mergeEmployeeState(remote){
     if(winner==='local'){
       if(localMap[id]===undefined)return;
       outMap[id]=localMap[id]; outMeta[id]=lt; if(positions[id])outPositions[id]=positions[id];
-      if(JSON.stringify(remoteMap[id])!==JSON.stringify(localMap[id])||JSON.stringify(remotePositions[id])!==JSON.stringify(positions[id]))changed=true;
+      if(comparableEmployee(remoteMap[id])!==comparableEmployee(localMap[id])||(!ORG_READ_ONLY&&stableStringify(remotePositions[id])!==stableStringify(positions[id])))changed=true;
     }else{
       if(remoteMap[id]===undefined)return;
       outMap[id]=remoteMap[id]; outMeta[id]=rt; if(remotePositions[id])outPositions[id]=remotePositions[id];
-      changed=true;
+      if(localMap[id]===undefined||comparableEmployee(remoteMap[id])!==comparableEmployee(localMap[id]))changed=true;
     }
   });
   return {employees:Object.values(outMap),positions:outPositions,meta:outMeta,deleted:outDeleted,changed};
 }
 function applySharedState(s){
   if(!s||!Array.isArray(s.employees))throw new Error('ข้อมูลส่วนกลางไม่ถูกต้อง');
-  const needsMasterRefresh=s.masterDataVersion!==MASTER_DATA_VERSION;
+  const needsMasterRefresh=s.masterDataVersion!==MASTER_DATA_VERSION&&!masterRefreshPushed;
+  const sigBefore=sharedSignature(), keepSelectedId=selectedId;
   // merge รายคน: ใครแก้คนไหนล่าสุด (recordMeta) คนนั้นชนะเฉพาะคนนั้น แทนที่จะทับข้อมูลทุกคนทั้งก้อน
   const merged=mergeEmployeeState(s);
   employees=mergeEmployeesWithCurrentMaster(merged.employees);
@@ -340,15 +368,28 @@ function applySharedState(s){
   // มุมมอง Org Chart (zoom/pan) และโหมดจัดวาง (ต้นไม้/แถว) ต้องเป็นค่า Local View ของแต่ละเครื่องเท่านั้น
   // ห้ามนำจาก Firebase มาใช้ เพราะจะทำให้ผู้ใช้คนอื่นเปลี่ยนมุมมอง/โหมดแล้วหน้าจอของเราสลับตาม
   if($('layoutModeSelect'))$('layoutModeSelect').value=layoutMode;
-  if(ORG_READ_ONLY||(employees.length&&employees.some(e=>!positions[e.id])))autoLayout(false);
+  const keepZoneId=activeZoneId;
   loadFloorMapState(s.floorMap);
+  if(keepZoneId&&findZone(keepZoneId))activeZoneId=keepZoneId;
   loadTeamPlanState(s.teamPlans);
-  selectedId=null;
-  const oldApplying=applyingRemoteState; applyingRemoteState=true;
-  try{saveState(false);}finally{applyingRemoteState=oldApplying;}
-  renderAll();renderFloorView();renderTeamView();
-  // ถ้า merge แล้วผลลัพธ์ต่างจากที่ remote ส่งมา (เช่น เรามีการแก้ล่าสุดที่ remote ยังไม่รู้) ให้ sync กลับไป
-  if((merged.changed||needsMasterRefresh)&&cloudConnected)setTimeout(()=>cloudSave(false),700);
+  const dataChanged=sharedSignature()!==sigBefore;
+  selectedId=byId(keepSelectedId)?keepSelectedId:null;
+  if(dataChanged){
+    if(ORG_READ_ONLY||(employees.length&&employees.some(e=>!positions[e.id])))autoLayout(false);
+    const oldApplying=applyingRemoteState; applyingRemoteState=true;
+    try{saveState(false);}finally{applyingRemoteState=oldApplying;}
+    // วาดใหม่เฉพาะหน้าที่เปิดอยู่ หน้าอื่นจะวาดตอนสลับแท็บ
+    renderAll();
+    if(mainView==='floor')renderFloorView();
+    if(mainView==='team')renderTeamView();
+  }
+  // sync กลับเฉพาะเมื่อเครื่องนี้มีข้อมูลใหม่กว่าจริง และไม่เกิน 1 ครั้งต่อ 15 วินาที (กันวนกับเครื่องที่ยังเปิดเวอร์ชันเก่า)
+  const now=Date.now();
+  if((merged.changed||needsMasterRefresh)&&cloudConnected&&now-lastEchoSaveAt>15000){
+    lastEchoSaveAt=now; if(needsMasterRefresh)masterRefreshPushed=true;
+    setTimeout(()=>cloudSave(false),700);
+  }
+  return dataChanged;
 }
 async function cloudLoad(notify=true){
   if(!cloudConnected){openCloudModal();return false;}
@@ -384,12 +425,16 @@ async function cloudSave(notify=true){
     let remoteState=null;
     try{ const snap=await getDoc(getCloudDocRef()); if(snap.exists())remoteState=(snap.data()||{}).state||null; }catch(e){}
     if(remoteState){
+      const sigBefore=sharedSignature(), keepSelectedId=selectedId;
       const merged=mergeEmployeeState(remoteState);
       employees=mergeEmployeesWithCurrentMaster(merged.employees);
       positions=sanitizePositions(merged.positions);
       recordMeta=merged.meta; deletedMeta=merged.deleted;
-      if(ORG_READ_ONLY)autoLayout(false);
-      renderAll();
+      if(sharedSignature()!==sigBefore){
+        if(ORG_READ_ONLY)autoLayout(false);
+        selectedId=byId(keepSelectedId)?keepSelectedId:null;
+        renderAll();
+      }
     }
     const updatedAt=Date.now();
     await setDoc(getCloudDocRef(),{

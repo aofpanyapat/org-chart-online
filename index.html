@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Org Chart Planner – Org Chart, แผนผังคลังสินค้า และสร้างทีม</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app has-tabs">
+  <header class="toolbar">
+    <div class="brand"><div class="brand-mark">OC</div><div><h1>Org Chart Planner</h1><small>ดูโครงสร้าง ค้นหา และวิเคราะห์ข้อมูลพนักงาน</small></div></div>
+    <button class="tool-btn primary org-edit-only" id="autoLayoutBtn">จัดเรียงอัตโนมัติ</button>
+    <select id="layoutModeSelect" class="tool-btn view-mode-select" aria-label="เลือกรูปแบบ Org Chart" title="เปลี่ยนเฉพาะรูปแบบการดู ไม่แก้ไขข้อมูลพนักงาน">
+      <option value="tree">🌳 แผนภูมิต้นไม้</option>
+      <option value="rows">▰ ขั้นบันไดตามระดับ</option>
+    </select>
+    <button class="tool-btn org-edit-only" id="saveBtn">บันทึก</button>
+    <button class="tool-btn excel" id="excelBtn">ส่งออก Excel</button>
+    <span class="lock-tag">🔒 Org Chart หลัก: ดูอย่างเดียว</span>
+    <div class="spacer"></div>
+    <span class="cloud-status" id="cloudStatus">กำลังเชื่อม Firebase…</span>
+    <button class="tool-btn" id="zoomOutBtn" title="ย่อ">−</button><span class="zoom-label" id="zoomLabel">50%</span><button class="tool-btn" id="zoomInBtn" title="ขยาย">+</button>
+    <button class="tool-btn" id="fitBtn">พอดีจอ</button>
+    <button class="tool-btn" id="printBtn">พิมพ์ / PDF</button>
+    <button class="tool-btn danger org-edit-only" id="resetBtn">คืนค่าต้นฉบับ</button>
+  </header>
+  <nav class="view-tabs">
+    <button class="view-tab active" id="tabOrgBtn">Org Chart</button>
+    <button class="view-tab" id="tabFloorBtn">แผนผังคลังสินค้า</button>
+    <button class="view-tab" id="tabTeamBtn">สร้างทีม</button>
+  </nav>
+  <main class="main" id="orgView">
+    <aside class="sidebar">
+      <div class="panel-head"><h2>พนักงานทั้งหมด</h2><div class="search-row"><input id="searchInput" placeholder="ค้นหาชื่อ รหัส ตำแหน่ง..."><button class="search-go-btn" id="searchGoBtn" type="button">ค้นหา</button></div><div class="sidebar-actions org-edit-only"><button class="add-employee-btn" id="addEmployeeBtn">＋ เพิ่มพนักงานใหม่</button></div></div>
+      <div class="stats"><div class="stat"><b id="totalCount">0</b><span>พนักงาน</span></div><div class="stat"><b id="shownCount">0</b><span>ตรงกับตัวกรอง</span></div></div>
+      <div class="field"><label>ฝ่าย / ส่วน</label><select id="sectionFilter"><option value="">ทั้งหมด</option></select></div>
+      <div class="field"><label>ระดับ</label><select id="levelFilter"><option value="">ทั้งหมด</option></select></div>
+      <div class="legend"><span class="level-M3">M3</span><span class="level-M2">M2</span><span class="level-M1">M1</span><span class="level-M0">M0</span><span class="level-O3">O3</span><span class="level-O2">O2</span><span class="level-O1">O1</span><span class="level-S">S</span></div>
+      <div class="employee-list" id="employeeList"></div>
+    </aside>
+    <section class="workspace" id="workspace">
+      <div class="board" id="board"><svg class="links" id="links"></svg><div id="levelLabels"></div><div id="cards"></div></div>
+      <div class="toast" id="toast"></div>
+    </section>
+    <aside class="inspector" id="inspector">
+      <div class="panel-head"><h2>รายละเอียดพนักงาน</h2></div>
+      <div id="inspectorEmpty" class="empty-state">คลิกการ์ดพนักงาน<br>เพื่อดูรายละเอียด</div>
+      <div id="inspectorForm" hidden>
+        <div class="field"><div class="inspector-title"><img id="selImage"><div><strong id="selDisplay"></strong><span id="selCode"></span></div></div></div>
+        <div class="field"><label>ชื่อ–นามสกุล</label><input id="editName" disabled></div>
+        <div class="field"><label>ชื่อเล่น</label><input id="editNickname" disabled></div>
+        <div class="field"><label>ตำแหน่งในแผน</label><input id="editPosition" disabled></div>
+        <div class="field"><label>ฝ่าย</label><input id="editDepartment" disabled></div>
+        <div class="field"><label>ส่วน / แผนก</label><input id="editSection" disabled></div>
+        <div class="field"><label>Dept-Cost</label><input id="editDeptCost" disabled></div>
+        <div class="field"><label>ระดับ</label><select id="editLevel" disabled><option>M3</option><option>M2</option><option>M1</option><option>M0</option><option>O3</option><option>O2</option><option>O1</option><option>S</option></select></div>
+        <div class="field"><label>หัวหน้าตามลำดับโครงสร้าง</label><select id="editSupervisor" disabled></select></div>
+        <div class="field"><label>หมายเหตุ</label><textarea id="editNote" disabled></textarea></div>
+        <div class="action-row"><button class="primary org-edit-only" id="applyEditBtn">บันทึกการแก้ไข</button><button class="full" id="focusBtn">ไปที่การ์ด</button><button class="danger full org-edit-only" id="deleteEmployeeBtn">ลบพนักงานที่เลือก</button></div>
+        <div class="readonly-note"><b>โหมดดูอย่างเดียว</b><br>ข้อมูลและสายบังคับบัญชาใน Org Chart หลักถูกล็อกไว้ หากต้องการทดลองย้ายคนหรือเปลี่ยนสาย ให้ใช้หน้า “สร้างทีม”</div>
+        <div class="mini-help"><b>วิธีดูแผนผัง</b><br>• ลากพื้นหลังเพื่อเลื่อนมุมมอง<br>• ใช้ปุ่ม +/− หรือวงล้อเมาส์เพื่อซูม<br>• ใช้ช่องค้นหาเพื่อไปยังการ์ดพนักงาน<br>• รายชื่อ รูป และ Dept-Cost อ้างอิงไฟล์ For Org(1).xlsx: NEW ORG / DATA</div>
+      </div>
+    </aside>
+  </main>
+  <section class="floor-view" id="floorView" hidden>
+    <aside class="floor-sidebar">
+      <div class="panel-head">
+        <h2>โซนในชั้นนี้</h2>
+        <div class="floor-tabs" id="floorTabs"></div>
+      </div>
+      <div class="sub" id="floorSub"></div>
+      <div id="zoneList"></div>
+      <div style="padding:10px 14px"><button class="add-employee-btn" id="floorAddEmployeeBtn">＋ เพิ่มพนักงานใหม่</button></div>
+    </aside>
+    <div>
+      <div class="floor-toolbar">
+        <button id="floorZoomOutBtn">−</button>
+        <span class="zoom-label" id="floorZoomLabel" style="color:#243b58">100%</span>
+        <button id="floorZoomInBtn">+</button>
+        <button id="floorZoomResetBtn">รีเซ็ตซูม</button>
+        <div class="spacer"></div>
+        <button class="primary" id="addZoneBtn">＋ เพิ่มโซนใหม่</button>
+      </div>
+      <div class="floor-stage-wrap" id="floorStageWrap">
+        <div class="floor-stage" id="floorStage">
+          <div class="floor-plane" id="floorPlane">
+            <img id="floorImg" alt="แปลนชั้น" draggable="false">
+            <div class="floor-render" id="floorRender" hidden>
+              <img id="floorRenderImg" alt="ภาพจำลองคลังสินค้า" draggable="false" decoding="async">
+            </div>
+            <div id="zonePins"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <aside class="zone-inspector" id="zoneInspector">
+      <div class="panel-head"><h2>รายละเอียดโซน</h2></div>
+      <div id="zoneInspectorEmpty" class="empty-state">คลิกจุดโซนบนแผนที่<br>หรือเลือกจากรายการด้านซ้าย</div>
+      <div id="zoneInspectorForm" hidden></div>
+    </aside>
+  </section>
+
+  <section class="team-view" id="teamView" hidden>
+    <aside class="team-sidebar">
+      <div class="panel-head"><h2>ทีมจำลอง</h2></div>
+      <div class="team-side-pad">
+        <button class="team-new-btn" id="newTeamBtn">＋ เพิ่มทีม</button>
+        <div class="team-plan-list" id="teamPlanList"></div>
+        <label class="team-label">ค้นหาพนักงานเพื่อเพิ่มเข้าทีม</label>
+        <input class="team-control" id="teamEmployeeSearch" placeholder="ชื่อ รหัส ตำแหน่ง...">
+        <label class="team-label">กรองระดับ</label>
+        <select class="team-control" id="teamEmployeeLevel"><option value="">ทุกระดับ</option><option>M3</option><option>M2</option><option>M1</option><option>M0</option><option>O3</option><option>O2</option><option>O1</option><option>S</option></select>
+      </div>
+      <div class="team-note"><b>หลักการใช้งาน</b><br>แต่ละทีมเป็น Org Chart จำลองแยกกัน เช่น B2C และ B2B สามารถเลือกสมาชิก ลากเปลี่ยนหัวหน้า และจัดโครงสร้างได้โดยไม่กระทบ Org Chart จริง</div>
+      <div class="team-employee-list" id="teamEmployeeList"></div>
+    </aside>
+    <section class="team-workspace">
+      <div class="team-topbar">
+        <div class="title"><strong id="teamCanvasTitle">ยังไม่ได้เลือกทีม</strong><span id="teamCanvasSub">กด “เพิ่มทีม” เพื่อสร้างพื้นที่จำลองใหม่</span></div>
+        <select class="team-action" id="teamLayoutModeSelect"><option value="tree">ต้นไม้ตามสายบังคับบัญชา</option><option value="rows">แถวตามระดับ</option></select>
+        <button class="team-action primary" id="teamAutoLayoutBtn">จัดเรียงอัตโนมัติ</button>
+        <button class="team-action green" id="saveTeamBtn">บันทึกทีม</button>
+        <button class="team-action" id="exportTeamImageBtn" title="สร้างภาพพีระมิดจากสมาชิกทีมที่เลือก">🖼️ ส่งออกพีระมิด</button>
+        <button class="team-action" id="teamZoomOutBtn">−</button><span class="team-zoom-label" id="teamZoomLabel">55%</span><button class="team-action" id="teamZoomInBtn">+</button>
+        <button class="team-action" id="teamFitBtn">พอดีจอ</button>
+      </div>
+      <div class="team-board-wrap" id="teamBoardWrap">
+        <div class="team-board" id="teamBoard">
+          <svg class="team-links" id="teamLinks"></svg>
+          <div class="team-level-labels" id="teamLevelLabels"></div>
+          <div id="teamCards"></div>
+        </div>
+      </div>
+    </section>
+    <aside class="team-inspector">
+      <div class="panel-head"><h2>ตั้งค่าทีมจำลอง</h2></div>
+      <div id="teamNoPlan" class="empty-state">กด “เพิ่มทีม” ทางซ้าย<br>เพื่อสร้างทีม B2C, B2B หรือทีมอื่น</div>
+      <div id="teamPlanForm" hidden>
+        <div class="team-section-title">ข้อมูลทีม</div>
+        <div class="field"><label>ชื่อทีม</label><input id="teamNameInput" placeholder="เช่น ทีม B2C"></div>
+        <div class="field"><label>วัตถุประสงค์</label><textarea id="teamObjectiveInput" placeholder="เหตุผลหรือเป้าหมายของทีม"></textarea></div>
+        <div class="field"><label>ฝ่าย / แผนก</label><input id="teamDepartmentInput" placeholder="เช่น WH Pick Pack B2C"></div>
+        <div class="field"><label>สถานะแผน</label><select id="teamStatusInput"><option value="draft">ร่าง</option><option value="review">รอตรวจสอบ</option><option value="approved">อนุมัติ</option><option value="cancelled">ยกเลิก</option></select></div>
+        <div class="team-inline-actions"><button class="primary" id="applyTeamSettingsBtn">บันทึกทั้งหมด</button><button class="danger" id="deleteTeamBtn">ลบทีมนี้</button></div>
+        <div class="team-section-title">สมาชิกที่เลือก</div>
+        <div id="teamMemberEmpty" class="empty-state">คลิกการ์ดสมาชิกตรงกลาง<br>เพื่อกำหนดหัวหน้าและตำแหน่งในทีม</div>
+        <div id="teamMemberForm" hidden>
+          <div class="field"><div class="team-member-title"><img id="teamSelImage"><div><strong id="teamSelDisplay"></strong><span id="teamSelCode"></span></div></div></div>
+          <div class="field"><label>ตำแหน่งในทีมจำลอง</label><input id="teamEditPosition"></div>
+          <div class="field"><label>ระดับในทีมจำลอง</label><select id="teamEditLevel"><option>M3</option><option>M2</option><option>M1</option><option>M0</option><option>O3</option><option>O2</option><option>O1</option><option>S</option></select></div>
+          <div class="field"><label>หัวหน้าในทีมจำลอง</label><select id="teamEditSupervisor"></select></div>
+          <div class="field"><label>หมายเหตุ</label><textarea id="teamEditNote"></textarea></div>
+          <div class="team-inline-actions"><button class="primary" id="applyTeamMemberBtn">บันทึกสมาชิก</button><button class="muted" id="focusTeamMemberBtn">ไปที่การ์ด</button><button class="danger full" id="removeTeamMemberBtn">นำออกจากทีมจำลอง</button></div>
+        </div>
+        <div class="team-note">การลากการ์ดไปวางบนสมาชิกคนอื่นจะเปลี่ยนหัวหน้าเฉพาะในทีมจำลองนี้เท่านั้น สมาชิกคนเดียวกันสามารถอยู่ในแผน B2C และ B2B ได้พร้อมกัน</div>
+      </div>
+    </aside>
+  </section>
+</div>
+<div class="modal-backdrop" id="employeeModal" hidden>
+  <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="employeeModalTitle">
+    <div class="modal-head"><h3 id="employeeModalTitle">เพิ่มพนักงานใหม่</h3><button class="modal-close" id="closeEmployeeModalBtn" aria-label="ปิด">×</button></div>
+    <div class="modal-body">
+      <div class="modal-grid">
+        <div class="field"><label>รหัสพนักงาน</label><input id="newEmployeeCode" placeholder="เช่น 01234"></div>
+        <div class="field"><label>ระดับ</label><select id="newLevel"><option>M3</option><option>M2</option><option>M1</option><option>M0</option><option>O3</option><option>O2</option><option>O1</option><option selected>S</option></select></div>
+        <div class="field"><label>ชื่อ–นามสกุล <span style="color:#dc2626">*</span></label><input id="newName" placeholder="ชื่อ นามสกุล"></div>
+        <div class="field"><label>ชื่อเล่น</label><input id="newNickname" placeholder="ชื่อเล่น"></div>
+        <div class="field full"><label>ตำแหน่งในแผน</label><input id="newPosition" placeholder="ชื่อตำแหน่ง"></div>
+        <div class="field"><label>ฝ่าย</label><input id="newDepartment" placeholder="ฝ่าย"></div>
+        <div class="field"><label>ส่วน / แผนก</label><input id="newSection" placeholder="ส่วนหรือแผนก"></div>
+        <div class="field full"><label>Dept-Cost</label><input id="newDeptCost" placeholder="เช่น 99-912"></div>
+        <div class="field full"><label>หัวหน้าโดยตรง</label><select id="newSupervisor"></select></div>
+        <div class="field full"><label>รูปพนักงาน</label><div class="image-picker"><img id="newImagePreview" alt="ตัวอย่างรูป"><div><input id="newEmployeeImage" type="file" accept="image/*"><div style="font-size:10px;color:#64748b;margin-top:5px">ระบบจะย่อรูปให้อัตโนมัติเพื่อให้บันทึกในเบราว์เซอร์ได้</div></div></div></div>
+        <div class="field full"><label>หมายเหตุ</label><textarea id="newNote" placeholder="หมายเหตุสำหรับการวางแผน"></textarea></div>
+      </div>
+    </div>
+    <div class="modal-actions"><button class="secondary" id="cancelAddEmployeeBtn">ยกเลิก</button><button class="primary" id="saveNewEmployeeBtn">เพิ่มพนักงาน</button></div>
+  </section>
+</div>
+<div class="modal-backdrop" id="cloudModal" hidden>
+  <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="cloudModalTitle">
+    <div class="modal-head"><h3 id="cloudModalTitle">สถานะ Firebase สำหรับข้อมูลส่วนกลาง</h3><button class="modal-close" id="closeCloudModalBtn" aria-label="ปิด">×</button></div>
+    <div class="modal-body">
+      <div class="cloud-note"><b>โหมดใช้งานร่วมกัน</b><br>เว็บนี้เชื่อมกับ Cloud Firestore โดยตรง ทุกคนที่เปิดลิงก์เว็บไซต์เดียวกันจะโหลดและบันทึก Org Chart ชุดเดียวกันแบบ Realtime</div>
+      <div class="modal-grid">
+        <div class="field full"><label>Firebase Project ID</label><input id="cloudUrl" value="orgchart-96c18" readonly></div>
+        <div class="field full"><label>Firestore Collection</label><input id="cloudKey" value="org_chart_state" readonly></div>
+        <div class="field full"><label>รหัสแผนส่วนกลาง</label><input id="cloudChartKey" value="main" placeholder="เช่น main"></div>
+      </div>
+      <div class="cloud-note">ค่าการเชื่อมต่อ Firebase ถูกฝังไว้ในไฟล์แล้ว ไม่ต้องกรอก API key ใหม่ในแต่ละเครื่อง</div>
+    </div>
+    <div class="modal-actions"><button class="secondary" id="clearCloudConfigBtn">ยกเลิกการเชื่อมต่อชั่วคราว</button><button class="secondary" id="cancelCloudBtn">ยกเลิก</button><button class="primary" id="saveCloudConfigBtn">เชื่อม Firebase</button></div>
+  </section>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

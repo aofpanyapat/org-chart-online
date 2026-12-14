@@ -307,14 +307,28 @@ function comparableEmployee(e){
   return stableStringify(c);
 }
 // ลายเซ็นของข้อมูลที่ใช้ร่วมกัน ใช้ตัดสินว่าต้องวาดหน้าจอใหม่หรือไม่
-function sharedSignature(){
-  return stableStringify({
-    employees:employees.map(e=>comparableEmployee(e)),
-    // Org Chart หลักเป็นโหมดดูอย่างเดียว ตำแหน่งการ์ดคำนวณใหม่ทุกครั้งตามโหมดของแต่ละเครื่อง จึงไม่นับ
-    positions:ORG_READ_ONLY?null:positions,
-    floorMap:{floorZoneOverrides,customZones,removedZoneIds,zoneAssignments},
-    teamPlans
-  });
+// แยกลายเซ็นตามหน้า: แก้ทีม/โซนคลัง จะไม่ทำให้หน้า Org Chart ต้องวาดใหม่
+function orgSignature(){
+  // Org Chart หลักเป็นโหมดดูอย่างเดียว ตำแหน่งการ์ดคำนวณใหม่ทุกครั้งตามโหมดของแต่ละเครื่อง จึงไม่นับ
+  return stableStringify({employees:employees.map(e=>comparableEmployee(e)),positions:ORG_READ_ONLY?null:positions});
+}
+function floorSignature(){return stableStringify({floorZoneOverrides,customZones,removedZoneIds,zoneAssignments});}
+// ไม่นับ view (ซูม/เลื่อน) ของทีม เพราะเป็นมุมมองของแต่ละคน
+function teamSignature(){return stableStringify(teamPlans.map(p=>({...p,view:null})));}
+// ล็อกจอไว้ที่การ์ดที่กำลังดู (การ์ดที่เลือก หรือการ์ดที่อยู่กลางจอ) ระหว่างจัดเรียงใหม่
+function captureOrgAnchor(){
+  const r=workspace.getBoundingClientRect();if(!r.width)return null;
+  let id=selectedId&&positions[selectedId]?selectedId:null;
+  if(!id){
+    const cx=(r.width/2-panX)/zoom,cy=(r.height/2-panY)/zoom;let best=Infinity;
+    Object.entries(positions).forEach(([k,p])=>{const d=Math.hypot(p.x+CARD_W/2-cx,p.y+CARD_H/2-cy);if(d<best){best=d;id=Number(k);}});
+  }
+  const p=positions[id];if(!p)return null;
+  return {id,sx:p.x*zoom+panX,sy:p.y*zoom+panY};
+}
+function restoreOrgAnchor(a){
+  const p=a&&positions[a.id];if(!p)return;
+  panX=a.sx-p.x*zoom;panY=a.sy-p.y*zoom;applyTransform();
 }
 let lastEchoSaveAt=0, masterRefreshPushed=false;
 function mergeEmployeeState(remote){
@@ -359,7 +373,8 @@ function mergeEmployeeState(remote){
 function applySharedState(s){
   if(!s||!Array.isArray(s.employees))throw new Error('ข้อมูลส่วนกลางไม่ถูกต้อง');
   const needsMasterRefresh=s.masterDataVersion!==MASTER_DATA_VERSION&&!masterRefreshPushed;
-  const sigBefore=sharedSignature(), keepSelectedId=selectedId;
+  const orgBefore=orgSignature(), floorBefore=floorSignature(), teamBefore=teamSignature(), keepSelectedId=selectedId;
+  const anchor=captureOrgAnchor();
   // merge รายคน: ใครแก้คนไหนล่าสุด (recordMeta) คนนั้นชนะเฉพาะคนนั้น แทนที่จะทับข้อมูลทุกคนทั้งก้อน
   const merged=mergeEmployeeState(s);
   employees=mergeEmployeesWithCurrentMaster(merged.employees);
@@ -372,24 +387,24 @@ function applySharedState(s){
   loadFloorMapState(s.floorMap);
   if(keepZoneId&&findZone(keepZoneId))activeZoneId=keepZoneId;
   loadTeamPlanState(s.teamPlans);
-  const dataChanged=sharedSignature()!==sigBefore;
+  const orgChanged=orgSignature()!==orgBefore, floorChanged=floorSignature()!==floorBefore, teamChanged=teamSignature()!==teamBefore;
   selectedId=byId(keepSelectedId)?keepSelectedId:null;
-  if(dataChanged){
-    if(ORG_READ_ONLY||(employees.length&&employees.some(e=>!positions[e.id])))autoLayout(false);
+  if(orgChanged||floorChanged||teamChanged){
     const oldApplying=applyingRemoteState; applyingRemoteState=true;
     try{saveState(false);}finally{applyingRemoteState=oldApplying;}
-    // วาดใหม่เฉพาะหน้าที่เปิดอยู่ หน้าอื่นจะวาดตอนสลับแท็บ
-    renderAll();
-    if(mainView==='floor')renderFloorView();
-    if(mainView==='team')renderTeamView();
   }
+  // วาดใหม่เฉพาะส่วนที่ข้อมูลเปลี่ยนจริง และล็อกจอไว้ที่การ์ดเดิม
+  if(orgChanged){autoLayout(false);renderAll();restoreOrgAnchor(anchor);}
+  if(floorChanged&&mainView==='floor')renderFloorView();
+  if(teamChanged&&mainView==='team')renderTeamView();
   // sync กลับเฉพาะเมื่อเครื่องนี้มีข้อมูลใหม่กว่าจริง และไม่เกิน 1 ครั้งต่อ 15 วินาที (กันวนกับเครื่องที่ยังเปิดเวอร์ชันเก่า)
   const now=Date.now();
   if((merged.changed||needsMasterRefresh)&&cloudConnected&&now-lastEchoSaveAt>15000){
     lastEchoSaveAt=now; if(needsMasterRefresh)masterRefreshPushed=true;
     setTimeout(()=>cloudSave(false),700);
   }
-  return dataChanged;
+  // แจ้งเตือนเฉพาะเมื่อหน้าที่กำลังดูอยู่มีข้อมูลเปลี่ยน
+  return (mainView==='org'&&orgChanged)||(mainView==='floor'&&floorChanged)||(mainView==='team'&&teamChanged);
 }
 async function cloudLoad(notify=true){
   if(!cloudConnected){openCloudModal();return false;}
@@ -425,15 +440,15 @@ async function cloudSave(notify=true){
     let remoteState=null;
     try{ const snap=await getDoc(getCloudDocRef()); if(snap.exists())remoteState=(snap.data()||{}).state||null; }catch(e){}
     if(remoteState){
-      const sigBefore=sharedSignature(), keepSelectedId=selectedId;
+      const sigBefore=orgSignature(), keepSelectedId=selectedId, anchor=captureOrgAnchor();
       const merged=mergeEmployeeState(remoteState);
       employees=mergeEmployeesWithCurrentMaster(merged.employees);
       positions=sanitizePositions(merged.positions);
       recordMeta=merged.meta; deletedMeta=merged.deleted;
-      if(sharedSignature()!==sigBefore){
+      if(orgSignature()!==sigBefore){
         if(ORG_READ_ONLY)autoLayout(false);
         selectedId=byId(keepSelectedId)?keepSelectedId:null;
-        renderAll();
+        renderAll();restoreOrgAnchor(anchor);
       }
     }
     const updatedAt=Date.now();
